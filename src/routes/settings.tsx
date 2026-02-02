@@ -1,8 +1,14 @@
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, redirect } from '@tanstack/react-router'
 import { User, Bell, Palette, Save } from 'lucide-react'
 
 export const Route = createFileRoute('/settings')({
   component: Settings,
+  // Require authentication
+  beforeLoad: async ({ context }) => {
+    if (!context.session) {
+      throw redirect({ to: '/login' })
+    }
+  },
 })
 
 function Settings() {

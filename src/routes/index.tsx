@@ -1,4 +1,4 @@
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, redirect } from '@tanstack/react-router'
 import { ServerCard } from '../components/dashboard/ServerCard'
 import { Plus } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
@@ -6,6 +6,12 @@ import { SavedServer, loadServers, upsertServer } from '../lib/servers'
 
 export const Route = createFileRoute('/')({
   component: Dashboard,
+  // Require authentication
+  beforeLoad: async ({ context }) => {
+    if (!context.session) {
+      throw redirect({ to: '/login' })
+    }
+  },
 })
 
 function Dashboard() {

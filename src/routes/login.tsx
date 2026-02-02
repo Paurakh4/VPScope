@@ -1,22 +1,27 @@
-import { createFileRoute, useNavigate } from '@tanstack/react-router'
+import { createFileRoute, redirect } from '@tanstack/react-router'
 import { Loader2 } from 'lucide-react'
 import { useState } from 'react'
 
 export const Route = createFileRoute('/login')({
   component: LoginPage,
+  // If already logged in, redirect to home
+  beforeLoad: async ({ context }) => {
+    if (context.session) {
+      throw redirect({ to: '/' })
+    }
+  },
 })
 
 function LoginPage() {
-  const navigate = useNavigate()
   const [isLoading, setIsLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
   const handleLogin = () => {
     setIsLoading(true)
-    // Mock login delay
-    setTimeout(() => {
-      setIsLoading(false)
-      navigate({ to: '/' })
-    }, 1500)
+    setError(null)
+    
+    // Redirect to OAuth endpoint
+    window.location.href = '/api/auth/login'
   }
 
   return (
@@ -31,6 +36,12 @@ function LoginPage() {
             <h1 className="text-4xl font-bold text-foreground mb-3 tracking-tight">Welcome Back</h1>
             <p className="text-outline-variant mb-10 text-lg">Sign in to manage your VPS infrastructure</p>
 
+            {error && (
+              <div className="w-full mb-4 p-4 bg-error-container text-on-error-container rounded-xl text-sm">
+                {error}
+              </div>
+            )}
+
             <button
                 onClick={handleLogin}
                 disabled={isLoading}
@@ -43,7 +54,7 @@ function LoginPage() {
                          <span className="font-bold text-primary text-xs">G</span>
                     </div>
                 )}
-                {isLoading ? 'Signing in...' : 'Continue with Google'}
+                {isLoading ? 'Redirecting...' : 'Continue with Google'}
             </button>
             
             <p className="mt-8 text-sm text-outline-variant">

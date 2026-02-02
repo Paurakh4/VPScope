@@ -1,4 +1,4 @@
-import { createFileRoute, Link } from '@tanstack/react-router'
+import { createFileRoute, Link, redirect } from '@tanstack/react-router'
 import { generateStats, type LogEntry, type Process, type Service, type Stats } from '../../lib/mock-data'
 import { ServerOverview } from '../../components/server/ServerOverview'
 import { ServerProcesses } from '../../components/server/ServerProcesses'
@@ -10,9 +10,17 @@ import { ArrowLeft, LayoutDashboard, Cpu, Layers, ScrollText, MessageSquare } fr
 import { useState, useEffect } from 'react'
 import { createServerFn } from '@tanstack/react-start'
 import { getServerById, updateServer, type SavedServer } from '../../lib/servers'
+import { requireAuthMiddleware } from '../../lib/auth/server'
+import { logSshConnect } from '../../lib/auth/audit'
 
 export const Route = createFileRoute('/server/$id')({
   component: ServerDetail,
+  // Require authentication
+  beforeLoad: async ({ context }) => {
+    if (!context.session) {
+      throw redirect({ to: '/login' })
+    }
+  },
 })
 
 type SshProbeInput =
@@ -38,6 +46,85 @@ type SshConnectConfig = {
   auth: SshAuth
 }
 
+function normalizeConnectConfig(d: unknown): SshConnectConfig {
+  const data = d as Partial<SshConnectConfig>
+  if (!data || typeof data !== "object") throw new Error("Invalid payload")
+  if (typeof data.host !== "string" || data.host.trim().length === 0) throw new Error("Host is required")
+  if (typeof data.port !== "number" || !Number.isFinite(data.port) || data.port <= 0) throw new Error("Port is invalid")
+  if (typeof data.username !== "string" || data.username.trim().length === 0) throw new Error("Username is required")
+
+  const auth = (data as any).auth as any
+  if (!auth || typeof auth !== "object") throw new Error("Auth is required")
+
+  if (auth.type === "password") {
+    if (typeof auth.password !== "string" || auth.password.length === 0) throw new Error("Password is required")
+    if (auth.password.length > 2048) throw new Error("Password is too long")
+    return {
+      host: data.host.trim(),
+      port: data.port,
+      username: data.username.trim(),
+      auth: { type: "password", password: auth.password },
+    }
+  }
+
+  if (auth.type === "privateKey") {
+    if (typeof auth.privateKey !== "string" || auth.privateKey.trim().length === 0) throw new Error("Private key is required")
+    if (auth.privateKey.length > 200_000) throw new Error("Private key is too large")
+    return {
+      host: data.host.trim(),
+      port: data.port,
+      username: data.username.trim(),
+      auth: {
+        type: "privateKey",
+        privateKey: auth.privateKey,
+        passphrase: typeof auth.passphrase === "string" ? auth.passphrase : undefined,
+      },
+    }
+  }
+
+  throw new Error("Unsupported auth type")
+}
+
+function parseIPv4(host: string): [number, number, number, number] | null {
+  const m = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
+  if (!m) return null
+  const nums = m.slice(1).map((x) => Number(x))
+  if (nums.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null
+  return nums as [number, number, number, number]
+}
+
+function isBlockedHost(host: string, allowPrivateHosts: boolean) {
+  const h = host.trim().toLowerCase()
+  if (h === "localhost" || h === "localhost.") return true
+  if (h === "0.0.0.0") return true
+
+  const ip = parseIPv4(h)
+  if (!ip) return false
+
+  const [a, b, c, d] = ip
+  if (a === 127) return true
+  if (a === 169 && b === 254) return true
+  if (a === 169 && b === 254 && c === 169 && d === 254) return true
+  if (a === 0) return true
+  if (a >= 224) return true
+
+  if (allowPrivateHosts) return false
+
+  if (a === 10) return true
+  if (a === 172 && b >= 16 && b <= 31) return true
+  if (a === 192 && b === 168) return true
+  if (a === 100 && b >= 64 && b <= 127) return true
+
+  return false
+}
+
+function assertHostAllowed(host: string) {
+  const allowPrivateHosts = process.env.VPSCOPE_ALLOW_PRIVATE_HOSTS === "true"
+  if (isBlockedHost(host, allowPrivateHosts)) {
+    throw new Error("Host is blocked by server policy")
+  }
+}
+
 async function getSshClient() {
   const ssh2Module = (await import(/* @vite-ignore */ "ssh2")) as any
   const Client = ssh2Module?.Client ?? ssh2Module?.default?.Client
@@ -46,6 +133,8 @@ async function getSshClient() {
 }
 
 async function sshConnect({ host, port, username, auth }: SshConnectConfig) {
+  assertHostAllowed(host)
+
   const { Client } = await getSshClient()
   const conn = new Client()
   const connectConfig: any = {
@@ -101,43 +190,15 @@ function sshExec(conn: any, command: string) {
 }
 
 const sshProbe = createServerFn({ method: "POST" })
-  .inputValidator((d: unknown) => {
-    const data = d as Partial<SshProbeInput>
-    if (!data || typeof data !== "object") throw new Error("Invalid payload")
-    if (typeof data.host !== "string" || data.host.trim().length === 0) throw new Error("Host is required")
-    if (typeof data.port !== "number" || !Number.isFinite(data.port) || data.port <= 0) throw new Error("Port is invalid")
-    if (typeof data.username !== "string" || data.username.trim().length === 0) throw new Error("Username is required")
-    const auth = (data as any).auth as any
-    if (!auth || typeof auth !== "object") throw new Error("Auth is required")
-    if (auth.type === "password") {
-      if (typeof auth.password !== "string" || auth.password.length === 0) throw new Error("Password is required")
-      return {
-        host: data.host.trim(),
-        port: data.port,
-        username: data.username.trim(),
-        auth: { type: "password", password: auth.password },
-      } satisfies SshProbeInput
-    }
-    if (auth.type === "privateKey") {
-      if (typeof auth.privateKey !== "string" || auth.privateKey.trim().length === 0) throw new Error("Private key is required")
-      return {
-        host: data.host.trim(),
-        port: data.port,
-        username: data.username.trim(),
-        auth: {
-          type: "privateKey",
-          privateKey: auth.privateKey,
-          passphrase: typeof auth.passphrase === "string" ? auth.passphrase : undefined,
-        },
-      } satisfies SshProbeInput
-    }
-    throw new Error("Unsupported auth type")
-  })
-  .handler(async ({ data }) => {
+  .middleware([requireAuthMiddleware])
+  .inputValidator((d: unknown) => normalizeConnectConfig(d))
+  .handler(async ({ data, context }) => {
     let conn: any | null = null
+    const user = context.session.user
 
     try {
       conn = await sshConnect(data)
+      logSshConnect(user, data.host, data.port, data.username, true)
 
       const [hostnameRes, unameRes, uptimeRes] = await Promise.all([
         sshExec(conn, "hostname"),
@@ -158,13 +219,9 @@ const sshProbe = createServerFn({ method: "POST" })
         hostname,
         os,
         uptimeSeconds,
-        raw: {
-          hostname: hostnameRes.stdout,
-          uname: unameRes.stdout,
-          uptime: uptimeRes.stdout,
-        },
       }
     } catch (e: any) {
+      logSshConnect(user, data.host, data.port, data.username, false, e?.message)
       return {
         ok: false as const,
         error: e?.message ? String(e.message) : "SSH connection failed",
@@ -178,11 +235,14 @@ const sshProbe = createServerFn({ method: "POST" })
   })
 
 const sshFetchStats = createServerFn({ method: "POST" })
-  .inputValidator((d: unknown) => d as SshConnectConfig)
-  .handler(async ({ data }) => {
+  .middleware([requireAuthMiddleware])
+  .inputValidator((d: unknown) => normalizeConnectConfig(d))
+  .handler(async ({ data, context }) => {
     let conn: any | null = null
+    const user = context.session.user
     try {
       conn = await sshConnect(data)
+      logSshConnect(user, data.host, data.port, data.username, true)
       const [cpuOut, memOut, diskOut, netOut] = await Promise.all([
         sshExec(conn, "LC_ALL=C top -bn1 | grep -E 'Cpu\\(s\\)|%Cpu\\(s\\)' | head -n 1"),
         sshExec(conn, "LC_ALL=C free -m"),
@@ -266,6 +326,7 @@ const sshFetchStats = createServerFn({ method: "POST" })
 
       return { ok: true as const, stat }
     } catch (e: any) {
+      logSshConnect(user, data.host, data.port, data.username, false, e?.message)
       return { ok: false as const, error: e?.message ? String(e.message) : "Failed to fetch stats" }
     } finally {
       try {
@@ -276,11 +337,14 @@ const sshFetchStats = createServerFn({ method: "POST" })
   })
 
 const sshFetchProcesses = createServerFn({ method: "POST" })
-  .inputValidator((d: unknown) => d as SshConnectConfig)
-  .handler(async ({ data }) => {
+  .middleware([requireAuthMiddleware])
+  .inputValidator((d: unknown) => normalizeConnectConfig(d))
+  .handler(async ({ data, context }) => {
     let conn: any | null = null
+    const user = context.session.user
     try {
       conn = await sshConnect(data)
+      logSshConnect(user, data.host, data.port, data.username, true)
       const res = await sshExec(conn, "LC_ALL=C ps -eo pid,comm,user,%cpu,%mem --sort=-%cpu | head -n 26")
       const lines = res.stdout.trim().split("\n").slice(1)
       const processes: Process[] = lines
@@ -302,6 +366,7 @@ const sshFetchProcesses = createServerFn({ method: "POST" })
         .filter((p) => p.pid > 0 && p.name.length > 0)
       return { ok: true as const, processes }
     } catch (e: any) {
+      logSshConnect(user, data.host, data.port, data.username, false, e?.message)
       return { ok: false as const, error: e?.message ? String(e.message) : "Failed to fetch processes" }
     } finally {
       try {
@@ -312,11 +377,14 @@ const sshFetchProcesses = createServerFn({ method: "POST" })
   })
 
 const sshFetchServices = createServerFn({ method: "POST" })
-  .inputValidator((d: unknown) => d as SshConnectConfig)
-  .handler(async ({ data }) => {
+  .middleware([requireAuthMiddleware])
+  .inputValidator((d: unknown) => normalizeConnectConfig(d))
+  .handler(async ({ data, context }) => {
     let conn: any | null = null
+    const user = context.session.user
     try {
       conn = await sshConnect(data)
+      logSshConnect(user, data.host, data.port, data.username, true)
       const res = await sshExec(
         conn,
         "LC_ALL=C sh -lc 'command -v systemctl >/dev/null 2>&1 && systemctl list-units --type=service --all --no-legend --no-pager || service --status-all 2>/dev/null || true'",
@@ -364,6 +432,7 @@ const sshFetchServices = createServerFn({ method: "POST" })
 
       return { ok: true as const, services }
     } catch (e: any) {
+      logSshConnect(user, data.host, data.port, data.username, false, e?.message)
       return { ok: false as const, error: e?.message ? String(e.message) : "Failed to fetch services" }
     } finally {
       try {
@@ -374,11 +443,14 @@ const sshFetchServices = createServerFn({ method: "POST" })
   })
 
 const sshFetchLogs = createServerFn({ method: "POST" })
-  .inputValidator((d: unknown) => d as SshConnectConfig)
-  .handler(async ({ data }) => {
+  .middleware([requireAuthMiddleware])
+  .inputValidator((d: unknown) => normalizeConnectConfig(d))
+  .handler(async ({ data, context }) => {
     let conn: any | null = null
+    const user = context.session.user
     try {
       conn = await sshConnect(data)
+      logSshConnect(user, data.host, data.port, data.username, true)
       const res = await sshExec(
         conn,
         "LC_ALL=C sh -lc 'command -v journalctl >/dev/null 2>&1 && journalctl -n 200 --no-pager -o json || (tail -n 200 /var/log/syslog 2>/dev/null || tail -n 200 /var/log/messages 2>/dev/null || true)'",
@@ -411,6 +483,7 @@ const sshFetchLogs = createServerFn({ method: "POST" })
 
       return { ok: true as const, logs }
     } catch (e: any) {
+      logSshConnect(user, data.host, data.port, data.username, false, e?.message)
       return { ok: false as const, error: e?.message ? String(e.message) : "Failed to fetch logs" }
     } finally {
       try {
