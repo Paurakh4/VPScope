@@ -1,0 +1,104 @@
+@import "tailwindcss";
+
+@theme {
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-container: var(--primary-container);
+  --color-primary-container-foreground: var(--primary-container-foreground);
+
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary-container: var(--secondary-container);
+  --color-secondary-container-foreground: var(--secondary-container-foreground);
+
+  --color-tertiary: var(--tertiary);
+  --color-tertiary-foreground: var(--tertiary-foreground);
+  --color-tertiary-container: var(--tertiary-container);
+  --color-tertiary-container-foreground: var(--tertiary-container-foreground);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+
+  --color-surface: var(--surface);
+  --color-surface-variant: var(--surface-variant);
+  --color-surface-bright: var(--surface-bright);
+  --color-surface-dim: var(--surface-dim);
+  
+  --color-surface-container-low: var(--surface-container-low);
+  --color-surface-container: var(--surface-container);
+  --color-surface-container-high: var(--surface-container-high);
+  --color-surface-container-highest: var(--surface-container-highest);
+
+  --color-error: var(--error);
+  --color-error-foreground: var(--error-foreground);
+  --color-error-container: var(--error-container);
+  --color-error-container-foreground: var(--error-container-foreground);
+
+  --color-outline: var(--outline);
+  --color-outline-variant: var(--outline-variant);
+
+  /* Exaggerated rounded corners for Material You / Android 16 look */
+  --radius-xs: 8px;
+  --radius-sm: 12px;
+  --radius-md: 16px;
+  --radius-lg: 24px;
+  --radius-xl: 32px;
+  --radius-2xl: 40px;
+  --radius-3xl: 48px;
+  --radius-full: 9999px;
+
+  --font-sans: "Outfit", system-ui, sans-serif;
+  --font-mono: "Roboto Mono", monospace;
+}
+
+@layer base {
+  :root {
+    /* Deep Black Theme (Material You / Android 16 inspired) */
+    
+    /* Primary - Pale Green High Visibility */
+    --primary: #B4F8C8; 
+    --primary-foreground: #003825;
+    --primary-container: #005138;
+    --primary-container-foreground: #B4F8C8;
+
+    /* Secondary - Muted Green/Grey */
+    --secondary: #BFC9C2;
+    --secondary-foreground: #2A332E;
+    --secondary-container: #404944;
+    --secondary-container-foreground: #DEE5DF;
+
+    /* Tertiary - Cool Blue/Grey */
+    --tertiary: #A5CBEF;
+    --tertiary-foreground: #063551;
+    --tertiary-container: #234C69;
+    --tertiary-container-foreground: #C1E8FF;
+
+    /* Error */
+    --error: #FFB4AB;
+    --error-foreground: #690005;
+    --error-container: #93000A;
+    --error-container-foreground: #FFDAD6;
+
+    /* Backgrounds & Surfaces - Deep Black & High Contrast */
+    --background: #000000;
+    --foreground: #E2E3DE; /* Off-white for text */
+    
+    --surface: #1E1E1E; /* High contrast surface */
+    --surface-variant: #404944; /* Darker variant */
+    --surface-bright: #383838;
+    --surface-dim: #111111;
+
+    /* Surface Containers for Depth */
+    --surface-container-low: #1E1E1E;
+    --surface-container: #252525;
+    --surface-container-high: #2B2B2B;
+    --surface-container-highest: #333333;
+
+    --outline: #89938D;
+    --outline-variant: #404944;
+  }
+}
+
+body {
+  @apply bg-background text-foreground font-sans antialiased;
+}
